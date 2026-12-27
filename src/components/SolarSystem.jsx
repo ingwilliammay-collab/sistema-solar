@@ -1,42 +1,96 @@
-import { useRef } from 'react'
+import { useRef, useMemo, useEffect } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import Planet from './Planet'
+import { createSunTexture, createHaloTexture } from '../utils/textures'
 
+// -------------------------------------------------------------
+// Sun: textured photosphere + pulsing additive corona + halo + light
+// -------------------------------------------------------------
 function Sun() {
-  const sunRef = useRef()
+  const meshRef = useRef()
   const glowRef = useRef()
+  const outerRef = useRef()
+  const sunTex = useMemo(() => createSunTexture(), [])
+  const haloTex = useMemo(() => createHaloTexture(), [])
 
-  useFrame(({ clock }) => {
+  useEffect(() => {
+    return () => {
+      sunTex.dispose()
+      haloTex.dispose()
+    }
+  }, [sunTex, haloTex])
+
+  useFrame(({ clock }, delta) => {
     const t = clock.getElapsedTime()
-    const pulse = 1 + Math.sin(t * 1.5) * 0.015
-    if (sunRef.current) sunRef.current.scale.setScalar(pulse)
-    if (glowRef.current) glowRef.current.material.opacity = 0.18 + Math.sin(t * 1.2) * 0.03
+    if (meshRef.current) {
+      meshRef.current.rotation.y += delta * 0.04
+      meshRef.current.scale.setScalar(1 + Math.sin(t * 1.3) * 0.012)
+    }
+    if (glowRef.current) glowRef.current.material.opacity = 0.26 + Math.sin(t * 1.7) * 0.04
+    if (outerRef.current) outerRef.current.material.opacity = 0.09 + Math.sin(t * 1.1 + 1) * 0.02
   })
 
   return (
     <group>
-      <mesh ref={sunRef}>
-        <sphereGeometry args={[4.5, 48, 48]} />
-        <meshBasicMaterial color="#ffcc33" />
+      <mesh ref={meshRef}>
+        <sphereGeometry args={[4.4, 64, 64]} />
+        <meshBasicMaterial map={sunTex} toneMapped={false} />
       </mesh>
-      {/* Inner glow */}
-      <mesh>
-        <sphereGeometry args={[5.2, 32, 32]} />
-        <meshBasicMaterial color="#ffaa33" transparent opacity={0.35} blending={THREE.AdditiveBlending} side={THREE.BackSide} depthWrite={false} />
+
+      {/* Corona shells (back-side additive spheres) */}
+      <mesh scale={1.1}>
+        <sphereGeometry args={[4.4, 48, 48]} />
+        <meshBasicMaterial
+          color="#ffb347"
+          transparent
+          opacity={0.45}
+          blending={THREE.AdditiveBlending}
+          side={THREE.BackSide}
+          depthWrite={false}
+          toneMapped={false}
+        />
       </mesh>
-      {/* Mid glow */}
-      <mesh ref={glowRef}>
-        <sphereGeometry args={[6.4, 32, 32]} />
-        <meshBasicMaterial color="#ff7722" transparent opacity={0.18} blending={THREE.AdditiveBlending} side={THREE.BackSide} depthWrite={false} />
+      <mesh ref={glowRef} scale={1.28}>
+        <sphereGeometry args={[4.4, 48, 48]} />
+        <meshBasicMaterial
+          color="#ff8a1f"
+          transparent
+          opacity={0.28}
+          blending={THREE.AdditiveBlending}
+          side={THREE.BackSide}
+          depthWrite={false}
+          toneMapped={false}
+        />
       </mesh>
-      {/* Outer glow */}
-      <mesh>
-        <sphereGeometry args={[8.8, 32, 32]} />
-        <meshBasicMaterial color="#ff5500" transparent opacity={0.08} blending={THREE.AdditiveBlending} side={THREE.BackSide} depthWrite={false} />
+      <mesh ref={outerRef} scale={1.8}>
+        <sphereGeometry args={[4.4, 32, 32]} />
+        <meshBasicMaterial
+          color="#ff6210"
+          transparent
+          opacity={0.1}
+          blending={THREE.AdditiveBlending}
+          side={THREE.BackSide}
+          depthWrite={false}
+          toneMapped={false}
+        />
       </mesh>
-      {/* Point light source */}
-      <pointLight position={[0, 0, 0]} intensity={2.5} distance={300} decay={1.2} color="#fff2cc" />
+
+      {/* Big soft halo sprite */}
+      <sprite scale={[32, 32, 1]}>
+        <spriteMaterial
+          map={haloTex}
+          color="#ffb347"
+          transparent
+          opacity={0.5}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </sprite>
+
+      {/* Decay = 0 so outer planets receive as much light as inner ones */}
+      <pointLight intensity={2.5} decay={0} color="#fff3df" />
     </group>
   )
 }
@@ -44,8 +98,8 @@ function Sun() {
 function OrbitRing({ distance }) {
   return (
     <mesh rotation={[-Math.PI / 2, 0, 0]}>
-      <ringGeometry args={[distance - 0.035, distance + 0.035, 128]} />
-      <meshBasicMaterial color="#8fb6ff" transparent opacity={0.13} side={THREE.DoubleSide} />
+      <ringGeometry args={[distance - 0.035, distance + 0.035, 160]} />
+      <meshBasicMaterial color="#8fb6ff" transparent opacity={0.12} side={THREE.DoubleSide} />
     </mesh>
   )
 }
@@ -57,7 +111,7 @@ function CameraFocus({ selected, planetRefs, follow, controlsRef }) {
   const tmp = useRef(new THREE.Vector3())
 
   useFrame(() => {
-    if (!follow || !selected || !planetRefs.current[selected]) return
+    if (!follow || !selected || !planetRefs.current[selected] || !controlsRef.current) return
     const obj = planetRefs.current[selected]
     obj.getWorldPosition(tmp.current)
 
@@ -66,12 +120,9 @@ function CameraFocus({ selected, planetRefs, follow, controlsRef }) {
     desiredTarget.current.copy(tmp.current)
     desiredPos.current.set(tmp.current.x + d * 0.8, tmp.current.y + d * 0.55, tmp.current.z + d * 0.8)
 
-    // Smooth follow
     camera.position.lerp(desiredPos.current, 0.025)
-    if (controlsRef.current) {
-      controlsRef.current.target.lerp(desiredTarget.current, 0.04)
-      controlsRef.current.update()
-    }
+    controlsRef.current.target.lerp(desiredTarget.current, 0.04)
+    controlsRef.current.update()
   })
 
   return null
@@ -80,19 +131,23 @@ function CameraFocus({ selected, planetRefs, follow, controlsRef }) {
 export default function SolarSystem({ planets, selected, onSelect, follow, onUserInteract }) {
   const planetRefs = useRef({})
   const controlsRef = useRef()
+  const listenerAttached = useRef(false)
   const { controls } = useThree()
 
-  // Keep a ref to orbit controls (from drei's makeDefault) so CameraFocus can drive it
-  useFrame(() => {
-    if (!controlsRef.current && controls) {
-      controlsRef.current = controls
-      // Listen for user start interaction to disable follow
-      const handleStart = () => {
-        onUserInteract()
-      }
-      controls.addEventListener('start', handleStart)
+  if (controls && !controlsRef.current) {
+    controlsRef.current = controls
+  }
+
+  useEffect(() => {
+    if (!controlsRef.current || listenerAttached.current) return
+    listenerAttached.current = true
+    const handleStart = () => onUserInteract()
+    controlsRef.current.addEventListener('start', handleStart)
+    return () => {
+      controlsRef.current?.removeEventListener('start', handleStart)
+      listenerAttached.current = false
     }
-  })
+  }, [controls, onUserInteract])
 
   return (
     <group>
@@ -103,13 +158,7 @@ export default function SolarSystem({ planets, selected, onSelect, follow, onUse
       ))}
 
       {planets.map((p) => (
-        <Planet
-          key={p.name}
-          planet={p}
-          selected={selected === p.name}
-          onSelect={onSelect}
-          planetRefs={planetRefs}
-        />
+        <Planet key={p.name} planet={p} selected={selected === p.name} onSelect={onSelect} planetRefs={planetRefs} />
       ))}
 
       <CameraFocus selected={selected} planetRefs={planetRefs} follow={follow} controlsRef={controlsRef} />

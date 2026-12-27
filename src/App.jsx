@@ -28,15 +28,12 @@ export default function App() {
     <div className="app">
       <div className="canvas-wrap">
         <Canvas
-          camera={{ position: [0, 32, 70], fov: 55, near: 0.1, far: 2000 }}
+          camera={{ position: [0, 26, 62], fov: 55, near: 0.1, far: 2000 }}
           dpr={[1, 2]}
-          gl={{ antialias: true }}
+          gl={{ antialias: true, toneMappingExposure: 1.1 }}
         >
-          <color attach="background" args={['#050814']} />
-          <fog attach="fog" args={['#050814', 120, 260]} />
-          <ambientLight intensity={0.45} />
-          <pointLight position={[0, 0, 0]} intensity={2.8} distance={0} decay={1.5} color="#fff5e6" />
-          <directionalLight position={[-50, 30, 20]} intensity={0.3} color="#8899cc" />
+          <color attach="background" args={['#04070f']} />
+          <ambientLight intensity={0.2} color="#6476a8" />
 
           <Stars radius={220} depth={80} count={5000} factor={4} saturation={0.2} fade speed={0.6} />
 

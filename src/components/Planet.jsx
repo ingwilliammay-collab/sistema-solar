@@ -1,192 +1,274 @@
-import { useRef, useMemo, useState } from 'react'
+import { useRef, useMemo, useState, useEffect } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
+import { buildPlanetTextures, createRingTexture } from '../utils/textures'
 
-function createPlanetTexture(baseColor, altColor) {
-  const size = 256
-  const canvas = document.createElement('canvas')
-  canvas.width = size
-  canvas.height = size
-  const ctx = canvas.getContext('2d')
-  ctx.fillStyle = baseColor
-  ctx.fillRect(0, 0, size, size)
+const noRaycast = () => null
 
-  // blotches
-  for (let i = 0; i < 140; i++) {
-    const x = Math.random() * size
-    const y = Math.random() * size
-    const r = 5 + Math.random() * 35
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r)
-    g.addColorStop(0, altColor)
-    g.addColorStop(1, 'rgba(0,0,0,0)')
-    ctx.fillStyle = g
-    ctx.fillRect(x - r, y - r, r * 2, r * 2)
-  }
-  // bands
-  for (let i = 0; i < 20; i++) {
-    const y = Math.random() * size
-    const h = 2 + Math.random() * 10
-    ctx.fillStyle = `rgba(255,255,255,${Math.random() * 0.06})`
-    ctx.fillRect(0, y, size, h)
-  }
-  // noise
-  const img = ctx.getImageData(0, 0, size, size)
-  for (let i = 0; i < img.data.length; i += 4) {
-    const n = (Math.random() - 0.5) * 18
-    img.data[i] = Math.max(0, Math.min(255, img.data[i] + n))
-    img.data[i + 1] = Math.max(0, Math.min(255, img.data[i + 1] + n))
-    img.data[i + 2] = Math.max(0, Math.min(255, img.data[i + 2] + n))
-  }
-  ctx.putImageData(img, 0, 0)
-  const tex = new THREE.CanvasTexture(canvas)
-  tex.colorSpace = THREE.SRGBColorSpace
-  return tex
+// -------------------------------------------------------------
+// Fresnel atmosphere glow (lit only on the sun-facing side)
+// -------------------------------------------------------------
+function Atmosphere({ radius, color, intensity }) {
+  const material = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: {
+          glowColor: { value: new THREE.Color(color) },
+          intensity: { value: intensity },
+        },
+        vertexShader: /* glsl */ `
+          varying vec3 vWorldNormal;
+          varying vec3 vWorldPos;
+          void main() {
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldPos = wp.xyz;
+            vWorldNormal = normalize(mat3(modelMatrix) * normal);
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 glowColor;
+          uniform float intensity;
+          varying vec3 vWorldNormal;
+          varying vec3 vWorldPos;
+          void main() {
+            vec3 viewDir = normalize(cameraPosition - vWorldPos);
+            float rim = 1.0 - clamp(dot(normalize(vWorldNormal), viewDir), 0.0, 1.0);
+            rim = pow(rim, 2.8);
+            vec3 sunDir = normalize(-vWorldPos); // the Sun sits at the origin
+            float lit = smoothstep(-0.35, 0.4, dot(normalize(vWorldNormal), sunDir));
+            float glow = rim * intensity * (0.12 + 0.88 * lit);
+            gl_FragColor = vec4(glowColor * glow, 1.0);
+          }
+        `,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.FrontSide,
+      }),
+    [color, intensity],
+  )
+
+  useEffect(() => () => material.dispose(), [material])
+
+  return (
+    <mesh raycast={noRaycast}>
+      <sphereGeometry args={[radius * 1.035, 48, 48]} />
+      <primitive object={material} attach="material" />
+    </mesh>
+  )
 }
 
-function lighten(hex, amount) {
-  const c = new THREE.Color(hex)
-  c.lerp(new THREE.Color('#ffffff'), amount)
-  return '#' + c.getHexString()
-}
-
+// -------------------------------------------------------------
+// Saturn's rings (radial UVs so the texture maps from inner to outer)
+// -------------------------------------------------------------
 function SaturnRings({ radius }) {
-  const texture = useMemo(() => {
-    const canvas = document.createElement('canvas')
-    canvas.width = 256
-    canvas.height = 1
-    const ctx = canvas.getContext('2d')
-    const grad = ctx.createLinearGradient(0, 0, 256, 0)
-    grad.addColorStop(0.0, 'rgba(0,0,0,0)')
-    grad.addColorStop(0.1, 'rgba(210,190,150,0.15)')
-    grad.addColorStop(0.3, 'rgba(230,210,170,0.75)')
-    grad.addColorStop(0.5, 'rgba(190,170,130,0.25)')
-    grad.addColorStop(0.65, 'rgba(235,220,185,0.8)')
-    grad.addColorStop(0.85, 'rgba(210,190,150,0.45)')
-    grad.addColorStop(1.0, 'rgba(0,0,0,0)')
-    ctx.fillStyle = grad
-    ctx.fillRect(0, 0, 256, 1)
-    const tex = new THREE.CanvasTexture(canvas)
-    tex.colorSpace = THREE.SRGBColorSpace
-    return tex
-  }, [])
+  const texture = useMemo(() => createRingTexture(), [])
 
-  return (
-    <mesh rotation={[Math.PI / 2.2, 0.15, 0]}>
-      <ringGeometry args={[radius * 1.4, radius * 2.5, 96]} />
-      <meshBasicMaterial map={texture} color="#fff2d4" transparent opacity={0.95} side={THREE.DoubleSide} depthWrite={false} />
-    </mesh>
-  )
-}
-
-function Moon({ planetRadius }) {
-  const ref = useRef()
-  const angleRef = useRef(Math.random() * Math.PI * 2)
-  useFrame((_, delta) => {
-    angleRef.current += delta * 0.8
-    const a = angleRef.current
-    const d = planetRadius + 0.9
-    if (ref.current) {
-      ref.current.position.set(Math.cos(a) * d, Math.sin(a * 0.5) * 0.15, Math.sin(a) * d)
+  const geometry = useMemo(() => {
+    const inner = radius * 1.35
+    const outer = radius * 2.5
+    const geo = new THREE.RingGeometry(inner, outer, 160, 1)
+    const pos = geo.attributes.position
+    const uv = geo.attributes.uv
+    const v = new THREE.Vector3()
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i)
+      const d = v.length()
+      uv.setXY(i, (d - inner) / (outer - inner), 0.5)
     }
-  })
+    return geo
+  }, [radius])
+
+  useEffect(() => {
+    return () => {
+      geometry.dispose()
+      texture.dispose()
+    }
+  }, [geometry, texture])
+
   return (
-    <mesh ref={ref}>
-      <sphereGeometry args={[0.18, 24, 24]} />
-      <meshStandardMaterial color="#cfcfcf" emissive="#222222" roughness={1} metalness={0} />
+    <mesh geometry={geometry} rotation={[Math.PI / 2, 0, 0]} raycast={noRaycast}>
+      <meshBasicMaterial
+        map={texture}
+        transparent
+        opacity={0.96}
+        side={THREE.DoubleSide}
+        depthWrite={false}
+        toneMapped={false}
+      />
     </mesh>
   )
 }
 
+// -------------------------------------------------------------
+// Moon orbiting Earth (tidally locked)
+// -------------------------------------------------------------
+function Moon({ radius, distance, texture }) {
+  const orbitRef = useRef()
+  const spinRef = useRef()
+  const angleRef = useRef(Math.random() * Math.PI * 2)
+
+  useFrame((_, delta) => {
+    angleRef.current += delta * 0.45
+    const a = angleRef.current
+    if (orbitRef.current) {
+      orbitRef.current.position.set(Math.cos(a) * distance, Math.sin(a * 0.6) * 0.12, Math.sin(a) * distance)
+    }
+    if (spinRef.current) spinRef.current.rotation.y = -a + Math.PI
+  })
+
+  return (
+    <group ref={orbitRef}>
+      <mesh ref={spinRef} raycast={noRaycast}>
+        <sphereGeometry args={[radius, 40, 40]} />
+        <meshStandardMaterial
+          map={texture.map}
+          bumpMap={texture.bumpMap}
+          bumpScale={texture.bumpScale}
+          roughness={1}
+          metalness={0}
+        />
+      </mesh>
+    </group>
+  )
+}
+
+// -------------------------------------------------------------
+// Pulsing ring around the selected planet
+// -------------------------------------------------------------
 function SelectionRing({ radius }) {
   const ref = useRef()
   useFrame(({ clock }) => {
-    if (ref.current) {
-      ref.current.material.opacity = 0.5 + Math.sin(clock.getElapsedTime() * 3) * 0.2
-      ref.current.rotation.z += 0.005
-    }
+    const t = clock.getElapsedTime()
+    if (!ref.current) return
+    const s = radius * (1.65 + Math.sin(t * 2.2) * 0.06)
+    ref.current.scale.set(s, s, s)
+    ref.current.material.opacity = 0.55 + Math.sin(t * 2.6) * 0.2
   })
   return (
-    <mesh ref={ref} rotation={[Math.PI / 2, 0, 0]}>
-      <ringGeometry args={[radius * 1.45, radius * 1.65, 64]} />
-      <meshBasicMaterial color="#7dd3fc" transparent opacity={0.8} side={THREE.DoubleSide} />
+    <mesh ref={ref} rotation={[-Math.PI / 2, 0, 0]} raycast={noRaycast}>
+      <ringGeometry args={[0.93, 1, 72]} />
+      <meshBasicMaterial
+        color="#7dd3fc"
+        transparent
+        opacity={0.7}
+        side={THREE.DoubleSide}
+        depthWrite={false}
+        blending={THREE.AdditiveBlending}
+        toneMapped={false}
+      />
     </mesh>
   )
 }
 
+// -------------------------------------------------------------
+// Planet
+// -------------------------------------------------------------
 export default function Planet({ planet, selected, onSelect, planetRefs }) {
   const orbitRef = useRef()
-  const meshRef = useRef()
+  const spinRef = useRef()
+  const cloudRef = useRef()
   const [hovered, setHovered] = useState(false)
 
-  const texture = useMemo(() => createPlanetTexture(planet.color, lighten(planet.color, 0.25)), [planet.color])
+  const textures = useMemo(() => buildPlanetTextures(planet.name), [planet.name])
+  const moonTextures = useMemo(() => (planet.name === 'Tierra' ? buildPlanetTextures('Luna') : null), [planet.name])
 
-  // random initial orbit angle (stable per mount)
   const initialAngle = useMemo(() => Math.random() * Math.PI * 2, [])
+
+  useEffect(() => {
+    return () => {
+      document.body.style.cursor = 'auto'
+    }
+  }, [])
 
   useFrame((_, delta) => {
     if (orbitRef.current) {
-      orbitRef.current.rotation.y += delta * planet.orbitSpeed * 0.25
+      orbitRef.current.rotation.y += delta * planet.orbitSpeed * 0.32
     }
-    if (meshRef.current) {
-      meshRef.current.rotation.y += delta * planet.rotationSpeed
+    if (spinRef.current) {
+      spinRef.current.rotation.y += delta * planet.rotationSpeed * 0.55
+    }
+    if (cloudRef.current) {
+      cloudRef.current.rotation.y += delta * planet.rotationSpeed * 0.64
     }
   })
 
-  const scale = selected ? 1.12 : hovered ? 1.06 : 1
+  const scale = selected ? 1.08 : hovered ? 1.04 : 1
 
   return (
     <group ref={orbitRef} rotation={[0, initialAngle, 0]}>
       <group position={[planet.distance, 0, 0]}>
-        <mesh
-          ref={(el) => {
-            meshRef.current = el
-            if (el && planetRefs) {
-              el.userData.radius = planet.radius
-              planetRefs.current[planet.name] = el
-            }
-          }}
-          rotation={[0, 0, planet.tilt || 0]}
-          scale={scale}
-          onClick={(e) => {
-            e.stopPropagation()
-            onSelect(planet.name)
-          }}
-          onPointerOver={(e) => {
-            e.stopPropagation()
-            setHovered(true)
-            document.body.style.cursor = 'pointer'
-          }}
-          onPointerOut={() => {
-            setHovered(false)
-            document.body.style.cursor = 'auto'
-          }}
-        >
-          <sphereGeometry args={[planet.radius, 40, 40]} />
-          <meshStandardMaterial
-            map={texture}
-            color="#ffffff"
-            emissive={new THREE.Color(planet.emissive)}
-            emissiveIntensity={selected ? 0.9 : hovered ? 0.65 : 0.35}
-            roughness={planet.roughness}
-            metalness={planet.metalness}
-          />
-        </mesh>
+        {/* Axial tilt frame (planet + rings + clouds) */}
+        <group rotation={[0, 0, planet.tilt || 0]}>
+          <mesh
+            ref={(el) => {
+              spinRef.current = el
+              if (el) {
+                el.userData.radius = planet.radius
+                if (planetRefs) planetRefs.current[planet.name] = el
+              }
+            }}
+            scale={scale}
+            onClick={(e) => {
+              e.stopPropagation()
+              onSelect(planet.name)
+            }}
+            onPointerOver={(e) => {
+              e.stopPropagation()
+              setHovered(true)
+              document.body.style.cursor = 'pointer'
+            }}
+            onPointerOut={() => {
+              setHovered(false)
+              document.body.style.cursor = 'auto'
+            }}
+          >
+            <sphereGeometry args={[planet.radius, 64, 64]} />
+            <meshStandardMaterial
+              map={textures.map}
+              bumpMap={textures.bumpMap}
+              bumpScale={textures.bumpScale}
+              roughness={textures.roughness}
+              metalness={0}
+              emissive={planet.color}
+              emissiveIntensity={selected ? 0.2 : hovered ? 0.1 : 0}
+            />
+          </mesh>
 
-        {/* Atmosphere */}
-        <mesh scale={scale}>
-          <sphereGeometry args={[planet.radius * 1.08, 32, 32]} />
-          <meshBasicMaterial
-            color={planet.color}
-            transparent
-            opacity={hovered || selected ? 0.16 : 0.08}
-            blending={THREE.AdditiveBlending}
-            side={THREE.BackSide}
-            depthWrite={false}
-          />
-        </mesh>
+          {/* Cloud layer */}
+          {textures.clouds && (
+            <mesh ref={cloudRef} scale={[scale * 1.018, scale * 1.018, scale * 1.018]} raycast={noRaycast}>
+              <sphereGeometry args={[planet.radius, 64, 64]} />
+              <meshStandardMaterial
+                map={textures.clouds}
+                transparent
+                opacity={0.92}
+                depthWrite={false}
+                roughness={1}
+                metalness={0}
+              />
+            </mesh>
+          )}
 
-        {planet.hasRings && <SaturnRings radius={planet.radius} />}
-        {planet.name === 'Tierra' && <Moon planetRadius={planet.radius} />}
+          {/* Saturn's rings */}
+          {planet.hasRings && <SaturnRings radius={planet.radius} />}
+        </group>
+
+        {/* Atmosphere rim glow */}
+        {textures.atmosphere && (
+          <Atmosphere
+            radius={planet.radius}
+            color={textures.atmosphere.color}
+            intensity={textures.atmosphere.intensity}
+          />
+        )}
+
+        {/* Moon */}
+        {planet.name === 'Tierra' && moonTextures && (
+          <Moon radius={0.27} distance={2.45} texture={moonTextures} />
+        )}
+
         {selected && <SelectionRing radius={planet.radius} />}
       </group>
     </group>
