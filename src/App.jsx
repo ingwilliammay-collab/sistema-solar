@@ -3,15 +3,17 @@ import { Canvas } from '@react-three/fiber'
 import { OrbitControls, Stars } from '@react-three/drei'
 import './App.css'
 import { PLANETS } from './data/planets'
+import { XENARA } from './data/xenara'
 import SolarSystem from './components/SolarSystem'
 
 export default function App() {
   const [selected, setSelected] = useState('Tierra')
   const [follow, setFollow] = useState(true)
 
+  const allBodies = useMemo(() => [...PLANETS, XENARA], [])
   const selectedPlanet = useMemo(
-    () => PLANETS.find((p) => p.name === selected) || PLANETS[2],
-    [selected],
+    () => allBodies.find((p) => p.name === selected) || PLANETS[2],
+    [selected, allBodies],
   )
 
   const handleSelect = (name) => {
@@ -66,7 +68,7 @@ export default function App() {
         </div>
         <div className="hint">
           <strong>Cómo explorar:</strong> arrastra para girar, usa la rueda para acercar y haz clic en un planeta para ver
-          su información.
+          su información. No te pierdas <strong>Xenara</strong>: el planeta ficticio de los ovnis.
         </div>
       </header>
 
@@ -82,6 +84,16 @@ export default function App() {
             <span className="nav-name">{p.name}</span>
           </button>
         ))}
+
+        <div className="planet-nav-sep" />
+        <button
+          className={`nav-btn nav-btn-alien ${selected === XENARA.name ? 'active' : ''}`}
+          onClick={() => handleSelect(XENARA.name)}
+          title="Viajar a Xenara, el planeta ficticio de los ovnis"
+        >
+          <span className="nav-dot" style={{ background: XENARA.color, boxShadow: `0 0 10px ${XENARA.color}` }} />
+          <span className="nav-name">🛸 Xenara · OVNIs</span>
+        </button>
       </nav>
 
       <aside className={`info-panel ${selectedPlanet && selected ? 'visible' : ''}`} aria-live="polite">
@@ -94,7 +106,7 @@ export default function App() {
                   style={{ background: selectedPlanet.color, boxShadow: `0 0 14px ${selectedPlanet.color}` }}
                 />
                 <div>
-                  <div className="panel-kicker">Planeta seleccionado</div>
+                  <div className="panel-kicker">{selectedPlanet.fictional ? 'Planeta ficticio · Zona OVNI' : 'Planeta seleccionado'}</div>
                   <h2>{selectedPlanet.name}</h2>
                 </div>
               </div>

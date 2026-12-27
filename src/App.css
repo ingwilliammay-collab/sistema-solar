@@ -133,6 +133,31 @@
   flex-shrink: 0;
 }
 
+/* Fictional planet button */
+.planet-nav-sep {
+  height: 1px;
+  margin: 7px 4px 3px;
+  background: linear-gradient(90deg, rgba(94, 234, 212, 0.45), rgba(94, 234, 212, 0.02));
+}
+.nav-btn-alien {
+  background: linear-gradient(135deg, rgba(16, 185, 160, 0.16), rgba(91, 60, 200, 0.24));
+  border-color: rgba(94, 234, 212, 0.38);
+  color: #c9fff4;
+  font-weight: 500;
+}
+.nav-btn-alien:hover {
+  background: linear-gradient(135deg, rgba(16, 185, 160, 0.28), rgba(91, 60, 200, 0.34));
+  border-color: rgba(94, 234, 212, 0.7);
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(94, 234, 212, 0.2);
+}
+.nav-btn-alien.active {
+  background: linear-gradient(135deg, rgba(16, 185, 160, 0.34), rgba(91, 60, 200, 0.42));
+  border-color: rgba(94, 234, 212, 0.9);
+  color: #ffffff;
+  box-shadow: 0 0 24px rgba(94, 234, 212, 0.28);
+}
+
 /* Info panel */
 .info-panel {
   position: absolute;

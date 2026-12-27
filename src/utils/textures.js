@@ -44,10 +44,16 @@ function createMap(size, pixelFn) {
   const bCanvas = document.createElement('canvas')
   bCanvas.width = w
   bCanvas.height = h
+  const eCanvas = document.createElement('canvas')
+  eCanvas.width = w
+  eCanvas.height = h
   const cCtx = cCanvas.getContext('2d')
   const bCtx = bCanvas.getContext('2d')
+  const eCtx = eCanvas.getContext('2d')
   const cImg = cCtx.createImageData(w, h)
   const bImg = bCtx.createImageData(w, h)
+  const eImg = eCtx.createImageData(w, h)
+  let hasEmissive = false
 
   for (let y = 0; y < h; y++) {
     const phi = ((y + 0.5) / h) * Math.PI
@@ -69,6 +75,13 @@ function createMap(size, pixelFn) {
       bImg.data[i + 1] = hv
       bImg.data[i + 2] = hv
       bImg.data[i + 3] = 255
+      if (c.er != null) {
+        hasEmissive = true
+        eImg.data[i] = clamp(Math.round(c.er), 0, 255)
+        eImg.data[i + 1] = clamp(Math.round(c.eg), 0, 255)
+        eImg.data[i + 2] = clamp(Math.round(c.eb), 0, 255)
+        eImg.data[i + 3] = 255
+      }
     }
   }
   cCtx.putImageData(cImg, 0, 0)
@@ -79,7 +92,15 @@ function createMap(size, pixelFn) {
   map.anisotropy = 8
   const bumpMap = new THREE.CanvasTexture(bCanvas)
   bumpMap.anisotropy = 4
-  return { map, bumpMap }
+
+  let emissiveMap
+  if (hasEmissive) {
+    eCtx.putImageData(eImg, 0, 0)
+    emissiveMap = new THREE.CanvasTexture(eCanvas)
+    emissiveMap.colorSpace = THREE.SRGBColorSpace
+    emissiveMap.anisotropy = 4
+  }
+  return { map, bumpMap, emissiveMap }
 }
 
 // White texture with an alpha channel (clouds)
@@ -478,6 +499,92 @@ function luna() {
   return { map, bumpMap, bumpScale: 0.06, roughness: 1, atmosphere: null, clouds: null }
 }
 
+// Fictional world: violet rock, bioluminescent teal seas and glowing cracks
+function xenara() {
+  const sea = 0.545
+  const { map, bumpMap, emissiveMap } = createMap(1024, (px, py, pz) => {
+    const e = fbm(px * 1.8 + 11, py * 1.8, pz * 1.8, 6, 2, 0.5, 301)
+    const detail = fbm(px * 6.5, py * 6.5, pz * 6.5, 5, 2, 0.5, 302)
+    const cont = e + (detail - 0.5) * 0.12
+    const swirl = fbm(px * 4.2 + 5, py * 4.2, pz * 4.2 - 3, 4, 2, 0.5, 303)
+
+    let c
+    let er = 0
+    let eg = 0
+    let eb = 0
+    let height
+
+    if (cont < sea) {
+      const depthT = smoothstep(sea - 0.2, sea, cont)
+      c = gradient(
+        [
+          [0, hex(0x052a3a)],
+          [0.5, hex(0x0b5f6e)],
+          [0.85, hex(0x16b8ad)],
+          [1, hex(0x3ef0d6)],
+        ],
+        depthT,
+      )
+      // bioluminescent sea with ripple veins
+      const vein = fbm(px * 7 + swirl * 2, py * 9, pz * 7 + swirl * 2, 4, 2, 0.55, 304)
+      const pulse = smoothstep(0.45, 0.72, vein)
+      const glow = (0.22 + 0.55 * depthT) * (0.35 + 0.65 * pulse)
+      er = 40 * glow
+      eg = 238 * glow
+      eb = 204 * glow
+      height = 0.22 + depthT * 0.25
+    } else {
+      const land = clamp((cont - sea) / (0.78 - sea))
+      c = gradient(
+        [
+          [0.0, hex(0x3a2068)],
+          [0.3, hex(0x5a2f8f)],
+          [0.62, hex(0x7c46ab)],
+          [0.85, hex(0xb07fd6)],
+          [1.0, hex(0xe3c6f7)],
+        ],
+        land,
+      )
+      // glowing cracking veins on the land
+      const crack = 1 - smoothstep(0.0, 0.045, Math.abs(swirl - 0.5))
+      const crackGlow = crack * (0.35 + 0.65 * land)
+      c = mixColor(c, hex(0x5cf5dc), crack * 0.85)
+      er = 55 * crackGlow
+      eg = 245 * crackGlow
+      eb = 210 * crackGlow
+      height = 0.5 + land * 0.5
+    }
+
+    // lavender polar caps
+    const ice = smoothstep(0.86, 0.95, Math.abs(py) + (detail - 0.5) * 0.1)
+    c = mixColor(c, hex(0xd9c8ff), ice * 0.85)
+    er *= 1 - ice * 0.6
+    eg *= 1 - ice * 0.6
+    eb *= 1 - ice * 0.6
+
+    return { r: c[0], g: c[1], b: c[2], er, eg, eb, height }
+  })
+
+  const clouds = createAlphaMap(1024, (px, py, pz) => {
+    const swirl = fbm(px * 1.4 + 3, py * 2.2, pz * 1.4, 4, 2, 0.5, 305)
+    const c = fbm(px * 2.4 + swirl * 1.6, py * 3.6 + swirl * 0.5, pz * 2.4 + swirl * 1.6, 5, 2, 0.55, 306)
+    return smoothstep(0.55, 0.74, c) * 0.8
+  })
+
+  return {
+    map,
+    bumpMap,
+    emissiveMap,
+    emissiveIntensity: 0.9,
+    bumpScale: 0.055,
+    roughness: 0.78,
+    atmosphere: { color: '#8f7bff', intensity: 1.2 },
+    clouds,
+    cloudColor: '#d7b8ff',
+    cloudOpacity: 0.7,
+  }
+}
+
 const BUILDERS = {
   Mercurio: mercury,
   Venus: venus,
@@ -488,6 +595,7 @@ const BUILDERS = {
   Urano: uranus,
   Neptuno: neptune,
   Luna: luna,
+  Xenara: xenara,
 }
 
 const cache = new Map()

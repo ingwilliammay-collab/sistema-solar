@@ -231,8 +231,17 @@ export default function Planet({ planet, selected, onSelect, planetRefs }) {
               bumpScale={textures.bumpScale}
               roughness={textures.roughness}
               metalness={0}
-              emissive={planet.color}
-              emissiveIntensity={selected ? 0.2 : hovered ? 0.1 : 0}
+              emissiveMap={textures.emissiveMap ?? null}
+              emissive={textures.emissiveMap ? '#ffffff' : planet.color}
+              emissiveIntensity={
+                textures.emissiveMap
+                  ? (textures.emissiveIntensity ?? 0.7) + (selected ? 0.2 : hovered ? 0.1 : 0)
+                  : selected
+                    ? 0.2
+                    : hovered
+                      ? 0.1
+                      : 0
+              }
             />
           </mesh>
 
@@ -242,8 +251,9 @@ export default function Planet({ planet, selected, onSelect, planetRefs }) {
               <sphereGeometry args={[planet.radius, 64, 64]} />
               <meshStandardMaterial
                 map={textures.clouds}
+                color={textures.cloudColor || '#ffffff'}
                 transparent
-                opacity={0.92}
+                opacity={textures.cloudOpacity ?? 0.92}
                 depthWrite={false}
                 roughness={1}
                 metalness={0}

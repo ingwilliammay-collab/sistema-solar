@@ -2,7 +2,76 @@ import { useRef, useMemo, useEffect } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import Planet from './Planet'
+import AlienPlanet from './AlienPlanet'
+import { XENARA } from '../data/xenara'
 import { createSunTexture, createHaloTexture } from '../utils/textures'
+
+// -------------------------------------------------------------
+// Procedural space environment map (for realistic metal reflections)
+// -------------------------------------------------------------
+function SpaceEnvironment() {
+  const { gl, scene } = useThree()
+
+  useEffect(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 256
+    canvas.height = 128
+    const ctx = canvas.getContext('2d')
+    const sky = ctx.createLinearGradient(0, 0, 0, 128)
+    sky.addColorStop(0, '#c2cfdf')
+    sky.addColorStop(0.2, '#94a8c6')
+    sky.addColorStop(0.38, '#63799f')
+    sky.addColorStop(0.5, '#cfd8e4')
+    sky.addColorStop(0.56, '#8b9cba')
+    sky.addColorStop(0.78, '#5f7192')
+    sky.addColorStop(1, '#3d4d6e')
+    ctx.fillStyle = sky
+    ctx.fillRect(0, 0, 256, 128)
+    // warm sun reflection
+    const sun = ctx.createRadialGradient(190, 44, 0, 190, 44, 70)
+    sun.addColorStop(0, 'rgba(255,248,226,1)')
+    sun.addColorStop(0.18, 'rgba(255,218,150,0.95)')
+    sun.addColorStop(0.5, 'rgba(255,160,70,0.45)')
+    sun.addColorStop(1, 'rgba(255,120,40,0)')
+    ctx.fillStyle = sun
+    ctx.fillRect(0, 0, 256, 128)
+    // cool rim light
+    const rim = ctx.createRadialGradient(40, 90, 0, 40, 90, 80)
+    rim.addColorStop(0, 'rgba(150,195,255,0.8)')
+    rim.addColorStop(1, 'rgba(60,100,220,0)')
+    ctx.fillStyle = rim
+    ctx.fillRect(0, 0, 256, 128)
+    // soft studio highlights on the lower hemisphere so polished metal picks up sheen
+    const sheen = ctx.createRadialGradient(110, 108, 0, 110, 108, 54)
+    sheen.addColorStop(0, 'rgba(235,240,250,0.85)')
+    sheen.addColorStop(1, 'rgba(150,175,215,0)')
+    ctx.fillStyle = sheen
+    ctx.fillRect(0, 0, 256, 128)
+    const sheen2 = ctx.createRadialGradient(232, 100, 0, 232, 100, 40)
+    sheen2.addColorStop(0, 'rgba(190,245,240,0.6)')
+    sheen2.addColorStop(1, 'rgba(100,190,200,0)')
+    ctx.fillStyle = sheen2
+    ctx.fillRect(0, 0, 256, 128)
+
+    const tex = new THREE.CanvasTexture(canvas)
+    tex.mapping = THREE.EquirectangularReflectionMapping
+    tex.colorSpace = THREE.SRGBColorSpace
+
+    const pmrem = new THREE.PMREMGenerator(gl)
+    const envRT = pmrem.fromEquirectangular(tex)
+    scene.environment = envRT.texture
+    scene.environmentIntensity = 0.6
+    tex.dispose()
+    pmrem.dispose()
+
+    return () => {
+      scene.environment = null
+      envRT.dispose()
+    }
+  }, [gl, scene])
+
+  return null
+}
 
 // -------------------------------------------------------------
 // Sun: textured photosphere + pulsing additive corona + halo + light
@@ -110,18 +179,20 @@ function CameraFocus({ selected, planetRefs, follow, controlsRef }) {
   const desiredTarget = useRef(new THREE.Vector3())
   const tmp = useRef(new THREE.Vector3())
 
-  useFrame(() => {
+  useFrame((_, delta) => {
     if (!follow || !selected || !planetRefs.current[selected] || !controlsRef.current) return
     const obj = planetRefs.current[selected]
     obj.getWorldPosition(tmp.current)
 
     const planetRadius = obj.userData.radius || 1
-    const d = Math.max(6, planetRadius * 6)
+    const d = Math.max(6, planetRadius * 5.2)
     desiredTarget.current.copy(tmp.current)
     desiredPos.current.set(tmp.current.x + d * 0.8, tmp.current.y + d * 0.55, tmp.current.z + d * 0.8)
 
-    camera.position.lerp(desiredPos.current, 0.025)
-    controlsRef.current.target.lerp(desiredTarget.current, 0.04)
+    // Frame-rate independent smoothing
+    const dt = Math.min(delta, 0.5)
+    camera.position.lerp(desiredPos.current, 1 - Math.exp(-dt * 2.8))
+    controlsRef.current.target.lerp(desiredTarget.current, 1 - Math.exp(-dt * 4.0))
     controlsRef.current.update()
   })
 
@@ -151,6 +222,7 @@ export default function SolarSystem({ planets, selected, onSelect, follow, onUse
 
   return (
     <group>
+      <SpaceEnvironment />
       <Sun />
 
       {planets.map((p) => (
@@ -160,6 +232,13 @@ export default function SolarSystem({ planets, selected, onSelect, follow, onUse
       {planets.map((p) => (
         <Planet key={p.name} planet={p} selected={selected === p.name} onSelect={onSelect} planetRefs={planetRefs} />
       ))}
+
+      <AlienPlanet
+        planet={XENARA}
+        selected={selected === XENARA.name}
+        onSelect={onSelect}
+        planetRefs={planetRefs}
+      />
 
       <CameraFocus selected={selected} planetRefs={planetRefs} follow={follow} controlsRef={controlsRef} />
     </group>
